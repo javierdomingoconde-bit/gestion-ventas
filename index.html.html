@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gestión Clientes y Productos</title>
+<style>
+body{font-family:Arial,sans-serif;margin:20px}
+nav button{margin:4px}
+section{display:none} section.active{display:block}
+table{border-collapse:collapse;width:100%;margin-top:10px}
+td,th{border:1px solid #ccc;padding:6px}
+input,select{margin:4px}
+</style>
+</head>
+<body>
+<div id="loginBox" style="max-width:400px;margin:40px auto;padding:20px;border:1px solid #ccc">
+<h2>Acceso Gestión Ventas</h2>
+<input id="email" type="email" placeholder="Correo" style="width:100%;margin:6px 0">
+<input id="password" type="password" placeholder="Contraseña" style="width:100%;margin:6px 0">
+<button id="loginBtn">Entrar</button>
+<p id="loginMsg"></p>
+</div>
+<div id="appContent" style="display:none">
+
+<h1>Gestión Comercial</h1>
+<nav>
+<button onclick="show('clientes')">Clientes</button>
+<button onclick="show('productos')">Productos</button>
+<button onclick="show('compras')">Compras</button>
+<button onclick="show('informes')">Informes</button>
+</nav>
+
+<section id="clientes" class="active">
+<h2>Clientes</h2>
+<input id="cnombre" placeholder="Nombre">
+<button onclick="addCliente()">Guardar</button>
+<div id="clientesTabla"></div>
+</section>
+
+<section id="productos">
+<h2>Productos</h2>
+<input id="pnombre" placeholder="Producto">
+<input id="pprecio" type="number" placeholder="Precio">
+<button onclick="addProducto()">Guardar</button>
+<div id="productosTabla"></div>
+</section>
+
+<section id="compras">
+<h2>Compras</h2>
+<select id="clienteCompra"></select>
+<select id="productoCompra"></select>
+<input id="cantidadCompra" type="number" value="1">
+<button onclick="addCompra()">Registrar</button>
+
+<div id="mensajeDescuento"></div>
+
+<div id="comprasTabla"></div>
+</section>
+
+<section id="informes">
+<h2>Compras por cliente</h2>
+<select id="clienteInforme" onchange="informeCliente()"></select>
+<div id="informe"></div>
+</section>
+
+<script>
+const datos = { clientes:[], productos:[], compras:[] };
+
+const clientesTabla = document.getElementById('clientesTabla');
+const productosTabla = document.getElementById('productosTabla');
+const comprasTabla = document.getElementById('comprasTabla');
+const clienteCompra = document.getElementById('clienteCompra');
+const productoCompra = document.getElementById('productoCompra');
+const clienteInforme = document.getElementById('clienteInforme');
+const informe = document.getElementById('informe');
+const mensajeDescuento = document.getElementById('mensajeDescuento');
+
+const cnombre = document.getElementById('cnombre');
+const pnombre = document.getElementById('pnombre');
+const pprecio = document.getElementById('pprecio');
+const cantidadCompra = document.getElementById('cantidadCompra');
+
+const LIMITE_DESCUENTO_1 = 6;
+const DESCUENTO_1 = 0.081;
+const LIMITE_DESCUENTO_2 = 12;
+const DESCUENTO_2 = 0.165;
+
+async function save(){
+    await guardarNube();
+    render();
+}
+
+function show(id){
+    document.querySelectorAll('section').forEach(s=>s.classList.remove('active'));
+    document.getElementById(id).classList.add('active');
+}
+
+// Añadir cliente y ordenar permanentemente
+function addCliente(){
+    if(!cnombre.value.trim()) return;
+
+    datos.clientes.push({
+        id: Date.now(),
+        nombre: cnombre.value.trim()
+    });
+
+    cnombre.value='';
+    save();
+}
+
+// Productos se mantienen en el orden de inserción
+function addProducto(){
+    if(!pnombre.value.trim()) return;
+
+    datos.productos.push({
+        id: Date.now(),
+        nombre: pnombre.value.trim(),
+        precio: +pprecio.value || 0
+    });
+
+    pnombre.value='';
+    pprecio.value='';
+    save();
+}
+
+function addCompra(){
+    if(!clienteCompra.value || !productoCompra.value) return;
+
+    const fecha = new Date().toLocaleDateString();
+
+    const producto = datos.productos.find(
+           p => p.id === +productoCompra.value
+    );
+
+    const nuevaCompra = {
+        id: Date.now(),
+        cliente: +clienteCompra.value,
+        producto: +productoCompra.value,
+        cantidad: +cantidadCompra.value,
+        precioUnitario: producto?.precio || 0,
+        fecha: fecha,
+        descuento: 0
+    };
+
+    datos.compras.push(nuevaCompra);
+
+    aplicarDescuentos(nuevaCompra.cliente, nuevaCompra.fecha);
+
+    save();
+}
+
+function aplicarDescuentos(clienteId, fecha){
+    const comprasDia = datos.compras.filter(c =>
+        c.cliente === clienteId && c.fecha === fecha
+    );
+
+    const totalUnidades = comprasDia.reduce(
+        (suma, compra) => suma + compra.cantidad,
+        0
+    );
+
+    let porcentajeDescuento = 0;
+    if(totalUnidades >= LIMITE_DESCUENTO_2) porcentajeDescuento = DESCUENTO_2;
+    else if(totalUnidades >= LIMITE_DESCUENTO_1) porcentajeDescuento = DESCUENTO_1;
+
+    comprasDia.forEach(compra => {
+        const importe = compra.precioUnitario * compra.cantidad;
+        compra.descuento = importe * porcentajeDescuento;
+    });
+
+    if(porcentajeDescuento > 0){
+        const cliente = datos.clientes.find(c => c.id === clienteId);
+        mensajeDescuento.innerHTML = `
+            <div style="
+                margin-top:10px;
+                padding:10px;
+                border:1px solid green;
+                background:#eafbea;
+                color:green;
+                font-weight:bold;">
+✓ Descuento fidelidad ${(porcentajeDescuento*100).toFixed(1)}% aplicado a ${
+            cliente?.nombre || 'cliente'
+        } (${totalUnidades} unidades el ${fecha})
+            </div>
+        `;
+    } else {
+        mensajeDescuento.innerHTML = '';
+    }
+}
+
+function borrar(tipo,id){
+    datos[tipo] = datos[tipo].filter(x => x.id !== id);
+    if(tipo === 'clientes') datos.compras = datos.compras.filter(x => x.cliente !== id);
+    if(tipo === 'productos') datos.compras = datos.compras.filter(x => x.producto !== id);
+    save();
+}
+
+function borrarCompra(id){
+    const compra = datos.compras.find(c => c.id === id);
+    if(!compra) return;
+    datos.compras = datos.compras.filter(c => c.id !== id);
+    aplicarDescuentos(compra.cliente, compra.fecha);
+    save();
+}
+
+// Render principal con clientes ordenados alfabéticamente
+function render(){
+
+    // 📌 Ordenar clientes alfabéticamente
+    const clientesOrdenados = [...datos.clientes].sort((a,b) =>
+        a.nombre.localeCompare(b.nombre)
+    );
+
+    // 📌 Tabla de clientes
+    clientesTabla.innerHTML =
+    "<table><tr><th>Nombre</th><th></th></tr>" +
+    clientesOrdenados.map(c =>
+        `<tr>
+            <td>${c.nombre}</td>
+            <td>
+                <button onclick="borrar('clientes',${c.id})">Borrar</button>
+            </td>
+        </tr>`
+    ).join("") +
+    "</table>";
+
+    // 📌 Selects para compras e informes
+    clienteCompra.innerHTML =
+    clientesOrdenados.map(c =>
+        `<option value="${c.id}">${c.nombre}</option>`
+    ).join("");
+
+    clienteInforme.innerHTML =
+    '<option value="">Seleccione</option>' +
+    clientesOrdenados.map(c =>
+        `<option value="${c.id}">${c.nombre}</option>`
+    ).join("");
+
+    // 📌 Productos: mantener orden original
+    productosTabla.innerHTML =
+    "<table><tr><th>Producto</th><th>Precio</th><th></th></tr>" +
+    datos.productos.map(p =>
+        `<tr>
+            <td>${p.nombre}</td>
+            <td>${p.precio}</td>
+            <td>
+                <button onclick="borrar('productos',${p.id})">Borrar</button>
+            </td>
+        </tr>`
+    ).join("") +
+    "</table>";
+
+    productoCompra.innerHTML =
+    datos.productos.map(p =>
+        `<option value="${p.id}">${p.nombre}</option>`
+    ).join("");
+
+    // 📌 Ordenar compras por cliente y fecha
+    const comprasOrdenadas = [...datos.compras].sort((a,b) => {
+        const clienteA = datos.clientes.find(c => c.id === a.cliente)?.nombre || '';
+        const clienteB = datos.clientes.find(c => c.id === b.cliente)?.nombre || '';
+        return clienteA.localeCompare(clienteB) || a.fecha.localeCompare(b.fecha);
+    });
+
+    // 📌 Tabla de compras
+    comprasTabla.innerHTML =
+    "<table><tr><th>Fecha</th><th>Cliente</th><th>Producto</th><th>Cantidad</th><th>Precio Unitario</th><th>Importe</th><th>Descuento</th><th>Total</th><th>Acción</th></tr>" +
+    comprasOrdenadas.map(c => {
+
+        const cli = datos.clientes.find(x => x.id === c.cliente)?.nombre || '';
+        const proObj = datos.productos.find(x => x.id === c.producto);
+        const pro = proObj?.nombre || '';
+        const precioUnitario = c.precioUnitario ?? proObj?.precio ?? 0;
+        const importeBruto = precioUnitario * c.cantidad;
+        const descuento = c.descuento || 0;
+        const total = importeBruto - descuento;
+
+        return `
+            <tr>
+                <td>${c.fecha}</td>
+                <td>${cli}</td>
+                <td>${pro}</td>
+                <td>${c.cantidad}</td>
+                <td>${precioUnitario.toFixed(2)} €</td>
+                <td>${importeBruto.toFixed(2)} €</td>
+                <td>-${descuento.toFixed(2)} €</td>
+                <td><strong>${total.toFixed(2)} €</strong></td>
+                <td>
+                    <button onclick="borrarCompra(${c.id})">Borrar</button>
+                </td>
+            </tr>
+        `;
+    }).join("") +
+    "</table>";
+}
+
+function informeCliente(){
+
+    const id = +clienteInforme.value;
+    if(!id){
+        informe.innerHTML = '';
+        return;
+    }
+
+    // 📌 Filtrar compras del cliente y ordenar por nombre de producto
+    const comprasCliente = datos.compras
+        .filter(c => c.cliente === id)
+        .sort((a,b) => {
+            const prodA = datos.productos.find(p => p.id === a.producto)?.nombre || '';
+            const prodB = datos.productos.find(p => p.id === b.producto)?.nombre || '';
+            return prodA.localeCompare(prodB);
+        });
+
+    let html = `
+        <table>
+            <tr>
+                <th>Fecha</th>
+                <th>Producto</th>
+                <th>Cantidad</th>
+                <th>Importe</th>
+                <th>Descuento</th>
+                <th>Total</th>
+            </tr>
+    `;
+
+    comprasCliente.forEach(compra => {
+
+        const producto = datos.productos.find(p => p.id === compra.producto);
+        const nombreProducto = producto?.nombre || '';
+        const precio = compra.precioUnitario || 0;
+        const importe = precio * compra.cantidad;
+        const descuento = compra.descuento || 0;
+        const total = importe - descuento;
+
+        html += `
+            <tr>
+                <td>${compra.fecha}</td>
+                <td>${nombreProducto}</td>
+                <td>${compra.cantidad}</td>
+                <td>${importe.toFixed(2)} €</td>
+                <td>${descuento.toFixed(2)} €</td>
+                <td>${total.toFixed(2)} €</td>
+            </tr>
+        `;
+    });
+
+    html += '</table>';
+    informe.innerHTML = html;
+}
+
+function calcularTotalesCliente(id){
+
+    const comprasCliente = datos.compras.filter(c => c.cliente === id);
+
+    const agrupadas = {};
+
+    comprasCliente.forEach(compra => {
+
+        if(!agrupadas[compra.fecha]){
+            agrupadas[compra.fecha] = {
+                unidades: 0,
+                importe: 0
+            };
+        }
+
+        const producto = datos.productos.find(
+            p => p.id === compra.producto
+        );
+
+        const precio = compra.precioUnitario || producto?.precio || 0;
+
+        agrupadas[compra.fecha].unidades += compra.cantidad;
+        agrupadas[compra.fecha].importe += precio * compra.cantidad;
+    });
+
+    return agrupadas;
+}
+
+
+async function guardarNube(){
+  await window.setDoc(window.doc(window.db,'app','datos'), JSON.parse(JSON.stringify(datos)));
+}
+
+async function cargarNube(){
+  const snap = await window.getDoc(window.doc(window.db,'app','datos'));
+  if(snap.exists()){
+    const d=snap.data();
+  datos.clientes = (d.clientes || []).sort((a,b)=>
+     a.nombre.localeCompare(b.nombre)
+  );
+    datos.productos=d.productos||[];
+    datos.compras=d.compras||[];
+  }
+  render();
+}
+
+</script>
+
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import { getFirestore, doc, getDoc, setDoc, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+
+const firebaseConfig = {
+  apiKey: 'AIzaSyAf2GOjb9GOpZAMjBwh_ENwgeN4GcEqqq8',
+  authDomain: 'gestionventas-b11a5.firebaseapp.com',
+  projectId: 'gestionventas-b11a5',
+  storageBucket: 'gestionventas-b11a5.firebasestorage.app',
+  messagingSenderId: '930960703585',
+  appId: '1:930960703585:web:2d731f7e73a31b99f5aa20'
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+
+document.getElementById('loginBtn')?.addEventListener('click', async ()=>{
+ try{
+   await signInWithEmailAndPassword(
+      auth,
+      document.getElementById('email').value,
+      document.getElementById('password').value
+   );
+ }catch(e){
+   document.getElementById('loginMsg').textContent='Usuario o contraseña incorrectos';
+ }
+});
+
+onAuthStateChanged(auth, async (user)=>{
+ if(user){
+   document.getElementById('loginBox').style.display='none';
+   document.getElementById('appContent').style.display='block';
+   await cargarNube();
+ }
+});
+window.db = getFirestore(app);
+window.doc = doc;
+window.getDoc = getDoc;
+window.setDoc = setDoc;
+
+const datosRef = doc(window.db,'app','datos');
+
+onSnapshot(datosRef, (snap) => {
+  if (snap.exists()) {
+    const d = snap.data();
+
+    datos.clientes = (d.clientes || []).sort((a,b)=>
+      a.nombre.localeCompare(b.nombre)
+    );
+
+    datos.productos = d.productos || [];
+    datos.compras = d.compras || [];
+
+    render();
+  }
+});
+
+await cargarNube();
+</script>
+</div></body>
+</html>
+</body>
+</html>
